@@ -7,8 +7,14 @@ const { values: args } = parseArgs({
     query: { type: 'string' },
     location: { type: 'string' },
     days: { type: 'string' },
+    provider: { type: 'string' },
   },
 });
+
+if (args.provider !== undefined && !['thejobsapi-demo', 'thejobsapi'].includes(args.provider)) {
+  console.error('Choose --provider thejobsapi-demo or thejobsapi, or omit it for JSearch and SerpApi.');
+  process.exit(1);
+}
 
 if (!args.query || !args.location) {
   console.error('Usage: node scripts/search-jobs.mjs --query "frontend developer" --location "Bengaluru" [--days 14]');
@@ -62,6 +68,49 @@ function failReason(err) {
   if (err.status === 429 || /quota|limit|exceeded/i.test(err.message)) return `quota exhausted or rate limited (${err.message})`;
   if (err.status === 401 || err.status === 403) return `rejected the key (${err.message})`;
   return err.message;
+}
+
+async function searchTheJobsApi() {
+  const demo = args.provider === 'thejobsapi-demo';
+  const params = new URLSearchParams({ title: args.query, city: args.location, limit: '25' });
+  const headers = {};
+  if (!demo) {
+    const key = process.env.THEJOBSAPI_KEY;
+    if (!key) throw Object.assign(new Error('no THEJOBSAPI_KEY set'), { skip: true });
+    headers.Authorization = `Bearer ${key}`;
+    params.set('country', 'US');
+    params.set('description', 'text');
+  }
+
+  const path = demo ? 'demo/jobs' : 'jobs';
+  const jobs = [];
+  for (let page = 0; page < 2; page++) {
+    try {
+      const data = await getJson(`https://api.thejobsapi.com/v1/${path}?${params}`, headers);
+      if (!Array.isArray(data.jobs)) throw new Error('expected a jobs array');
+      if (demo && page === 0 && data.sample?.size) console.error(`sample: ${data.sample.size} US jobs`);
+      jobs.push(...data.jobs);
+      if (!data.next_cursor) break;
+      params.set('cursor', data.next_cursor);
+    } catch (err) {
+      if (page === 0) throw err;
+      warn(`${args.provider} page 2 failed: ${failReason(err)}`);
+      break;
+    }
+  }
+  return jobs.filter((j) => j?.title && j.organization).map((j) => ({
+    title: j.title,
+    company: j.organization,
+    location: j.locations?.map((loc) => loc.label).filter(Boolean).join(' / ') || null,
+    remote: j.remote === true,
+    salary: formatSalary(j.salary?.min, j.salary?.max, j.salary?.currency, j.salary?.period),
+    postedAt: clean(j.posted_at),
+    url: clean(j.apply_url) || clean(j.url),
+    source: clean(j.source),
+    api: args.provider,
+    companyWebsite: null,
+    _desc: j.description_text || '',
+  }));
 }
 
 async function searchJSearch() {
@@ -211,10 +260,15 @@ function tooOld(job) {
   return Number(m[1]) * per > days;
 }
 
-const [js, serp] = await Promise.allSettled([searchJSearch(), searchSerp()]);
+// Keep US city searches separate from the two India-specific queries.
+const providers = args.provider
+  ? [[args.provider, searchTheJobsApi]]
+  : [['jsearch', searchJSearch], ['serpapi', searchSerp]];
+const searches = await Promise.allSettled(providers.map(([, search]) => search()));
 const results = [];
 const counts = {};
-for (const [name, r] of [['jsearch', js], ['serpapi', serp]]) {
+for (const [i, [name]] of providers.entries()) {
+  const r = searches[i];
   if (r.status === 'fulfilled') {
     counts[name] = r.value.length;
     results.push(...r.value);
@@ -224,14 +278,15 @@ for (const [name, r] of [['jsearch', js], ['serpapi', serp]]) {
   }
 }
 
-if (js.status === 'rejected' && serp.status === 'rejected') {
+if (!args.provider && searches.every((r) => r.status === 'rejected')) {
   warn('both APIs failed; returning an empty array');
 }
 
 const { kept, dupes, crossApi } = dedupe(results.filter((j) => j.title && j.company));
 const output = kept.filter((j) => !tooOld(j)).map(({ _desc, ...rest }) => rest);
 
+const totals = Object.entries(counts).map(([name, n]) => `${name}=${n ?? 'n/a'}`).join(' ');
 console.error(
-  `stats: jsearch=${counts.jsearch ?? 'n/a'} serpapi=${counts.serpapi ?? 'n/a'} duplicates_removed=${dupes} (cross-api=${crossApi}) returned=${output.length}`,
+  `stats: ${totals} duplicates_removed=${dupes} (cross-api=${crossApi}) returned=${output.length}`,
 );
 console.log(JSON.stringify(output, null, 2));
