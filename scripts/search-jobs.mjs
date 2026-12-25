@@ -46,7 +46,7 @@ function datePostedParam(d) {
 
 function formatSalary(min, max, cur, period) {
   if (!min && !max) return null;
-  const range = min && max && min !== max ? `${min}-${max}` : `${min || max}`;
+  const range = !min ? `up to ${max}` : max && min !== max ? `${min}-${max}` : `${min}`;
   return [cur, range, period && `per ${String(period).toLowerCase()}`].filter(Boolean).join(' ');
 }
 
