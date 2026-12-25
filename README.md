@@ -26,6 +26,7 @@ Then fill in `.env`:
 | ---------------------- | ------------- | ----------------------------------------------------------------- |
 | `JSEARCH_RAPIDAPI_KEY` | `search-jobs` | JSearch on [RapidAPI](https://rapidapi.com) (free tier available) |
 | `SERPAPI_KEY`          | `search-jobs` | [SerpApi](https://serpapi.com) (free tier available)              |
+| `THEJOBSAPI_KEY`      | `search-jobs` | [Free 14-day trial](https://thejobsapi.com/sign-up) for US account searches only |
 | `HUNTER_API_KEY`       | `hunter`      | [Hunter.io](https://hunter.io). Optional; needs a work email      |
 
 Every key is optional. A script whose key is missing skips that service and says so, so you can start with one.
@@ -44,6 +45,24 @@ Every key is optional. A script whose key is missing skips that service and says
 | `node scripts/tracker.mjs add \| mark \| due \| followed-up \| list`                                 | Keeps track of outreach in `tracker.json` and lists follow-ups that are due.                                             |
 
 `scripts/resume-template.html` is a clean one-page resume layout for the agents to fill in.
+
+### Optional US search
+
+The default search uses JSearch and SerpApi for India. For a US city, select
+The [Jobs API](https://thejobsapi.com/) separately. The same JSON fields,
+duplicate handling and `--days` filter apply.
+
+Try with free sample jobs. The shared 500 US jobs refresh daily at midnight
+UTC. This option never sends a key or uses account credits. A city and title
+may have no matches in the sample.
+
+```bash
+node scripts/search-jobs.mjs --provider thejobsapi-demo --query "Technician" --location "Mears"
+```
+
+Connect your account by setting `THEJOBSAPI_KEY` in `.env` and using
+`--provider thejobsapi`. Each search requests at most two pages of 25 jobs.
+Requests and returned jobs count toward your plan.
 
 ## Using it with Claude Code
 
